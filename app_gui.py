@@ -1,0 +1,480 @@
+import tkinter as tk
+from tkinter import ttk, scrolledtext, messagebox
+import requests
+import json
+import threading
+import time
+import base64
+from datetime import datetime
+import os
+import pandas as pd
+import concurrent.futures
+
+# ============================================================================
+# TRAVA DE SEGURANÇA
+# ============================================================================
+URL_LICENCA = "https://gist.githubusercontent.com/FallenGod666/4dac32a4fa7155f91719777bef812de7/raw/f74eed1779554a0648abea45f631d7ba195a99da/gistfile1.txt"
+
+class BlingAutomationWorker:
+    def __init__(self, log_callback, update_status_callback):
+        self.log_callback = log_callback
+        self.update_status = update_status_callback
+        self.executando = False
+        self.base_url = "https://www.bling.com.br/Api/v3"
+        self.log_file = "pedidos_sem_rastreio.xlsx"
+        
+        self.lock = threading.Lock()
+        self.token_lock = threading.Lock()
+        
+        self.load_config()
+
+    def log(self, msg):
+        with self.lock:
+            self.log_callback(msg)
+
+    def load_config(self):
+        try:
+            with open('config.json', 'r', encoding='utf-8') as f:
+                self.config = json.load(f)
+            self.ids = self.config['ids_situacao']
+            self.mapa_lojas = {str(k): v for k, v in self.config.get('mapa_lojas', {}).items()}
+        except Exception as e:
+            self.log(f"ERRO CRÍTICO: Não foi possível ler config.json: {e}")
+            self.executando = False
+
+    def verificar_licenca(self):
+        self.log("Verificando licença...")
+        try:
+            r = requests.get(f"{URL_LICENCA}?t={int(time.time())}", timeout=10)
+            if "ATIVO" in r.text:
+                return True
+            else:
+                self.log("LICENÇA BLOQUEADA.")
+                messagebox.showerror("Erro de Licença", "Software desativado pelo administrador.")
+                return False
+        except:
+            self.log("Erro de conexão na licença.")
+            return False
+
+    def get_token(self):
+        try:
+            with open('tokens.json', 'r') as f:
+                return json.load(f)['access_token']
+        except:
+            self.log("ERRO: tokens.json não encontrado.")
+            return None
+
+    def refresh_token(self):
+        with self.token_lock:
+            self.log("Tentando renovar token expirado...")
+            try:
+                with open('tokens.json', 'r') as f:
+                    tokens = json.load(f)
+                
+                refresh_token_atual = tokens.get('refresh_token')
+                if not refresh_token_atual:
+                    self.log("ERRO: Refresh token não encontrado.")
+                    return None
+
+                c_id = self.config['client_id'].strip()
+                c_secret = self.config['client_secret'].strip()
+                
+                credentials = f"{c_id}:{c_secret}"
+                encoded_credentials = base64.b64encode(credentials.encode()).decode()
+
+                url = f"{self.base_url}/oauth/token"
+                payload = {'grant_type': 'refresh_token', 'refresh_token': refresh_token_atual}
+                headers = {'Authorization': f'Basic {encoded_credentials}', 'Content-Type': 'application/x-www-form-urlencoded'}
+
+                response = requests.post(url, data=payload, headers=headers, timeout=20)
+                
+                if response.status_code == 200:
+                    new_tokens = response.json()
+                    with open('tokens.json', 'w') as f:
+                        json.dump(new_tokens, f)
+                    self.log(">>> Token renovado com sucesso!")
+                    return new_tokens['access_token']
+                else:
+                    self.log(f"FALHA RENOVAÇÃO. Bling disse: {response.status_code} - {response.text}")
+                    return None
+            except Exception as e:
+                self.log(f"Erro crítico no refresh_token: {e}")
+                return None
+
+    def request(self, method, endpoint, data=None):
+        token = self.get_token()
+        if not token: return None
+        
+        if not endpoint.startswith("http"):
+            url = f"{self.base_url}/{endpoint}"
+        else:
+            url = endpoint
+
+        headers = {
+            'Authorization': f'Bearer {token}', 
+            'Accept': 'application/json',
+            'Content-Type': 'application/json'
+        }
+        
+        try:
+            TIMEOUT = 25
+            if method == 'GET': resp = requests.get(url, headers=headers, timeout=TIMEOUT)
+            elif method == 'PUT': resp = requests.put(url, headers=headers, json=data, timeout=TIMEOUT)
+            elif method == 'POST': resp = requests.post(url, headers=headers, json=data, timeout=TIMEOUT)
+            elif method == 'PATCH': resp = requests.patch(url, headers=headers, json=data, timeout=TIMEOUT)
+            else: resp = requests.get(url, headers=headers, timeout=TIMEOUT)
+            
+            if resp is not None and resp.status_code == 401:
+                token = self.refresh_token()
+                if token:
+                    headers['Authorization'] = f'Bearer {token}'
+                    if method == 'GET': resp = requests.get(url, headers=headers, timeout=TIMEOUT)
+                    elif method == 'PUT': resp = requests.put(url, headers=headers, json=data, timeout=TIMEOUT)
+                    elif method == 'POST': resp = requests.post(url, headers=headers, json=data, timeout=TIMEOUT)
+                    elif method == 'PATCH': resp = requests.patch(url, headers=headers, json=data, timeout=TIMEOUT)
+                else:
+                    return None
+            
+            if resp is not None and resp.status_code == 429:
+                self.log("   [AVISO] Bling pediu espera (429). Aguardando...")
+                time.sleep(3)
+                if method == 'GET': resp = requests.get(url, headers=headers, timeout=TIMEOUT)
+                elif method == 'PUT': resp = requests.put(url, headers=headers, json=data, timeout=TIMEOUT)
+                elif method == 'POST': resp = requests.post(url, headers=headers, json=data, timeout=TIMEOUT)
+                elif method == 'PATCH': resp = requests.patch(url, headers=headers, json=data, timeout=TIMEOUT)
+
+            return resp
+
+        except Exception:
+            return None
+
+    def limpar_payload(self, pedido_obj):
+        copia = pedido_obj.copy()
+        for campo in ['parcelas', 'notaFiscal', 'tributacao']:
+            if campo in copia: del copia[campo]
+        return copia
+
+    def extrair_rastreio_ou_servico(self, pedido):
+        transporte = pedido.get('transporte', {})
+        if transporte.get('codigoRastreamento'): return str(transporte.get('codigoRastreamento'))
+        
+        volumes = transporte.get('volumes', [])
+        if volumes:
+            if volumes[0].get('codigoRastreamento'): return str(volumes[0].get('codigoRastreamento'))
+            if volumes[0].get('servico'): return f"SRV: {volumes[0].get('servico')}"
+        
+        if transporte.get('etiqueta', {}).get('codigo'): return str(transporte.get('etiqueta', {}).get('codigo'))
+        return None
+
+    # === CORREÇÃO DEFINITIVA: USANDO ENDPOINT ESPECÍFICO DE STATUS ===
+    def mudar_situacao(self, id_p, pedido_obj, id_s, numero_pedido):
+        # Novo Endpoint conforme documentação: PATCH /pedidos/vendas/{idPedido}/situacoes/{idSituacao}
+        endpoint = f"pedidos/vendas/{id_p}/situacoes/{id_s}"
+        
+        # Esse endpoint não precisa de body (data), é direto na URL
+        resp = self.request('PATCH', endpoint)
+        
+        if resp and resp.status_code in [200, 204]:
+            self.log(f"✅ [{numero_pedido}] Situação alterada para {id_s}")
+            return True
+        else:
+            # Fallback: Se o endpoint novo falhar (ex: 404), tenta o PUT antigo (mas limpo)
+            if resp and resp.status_code == 404:
+                # self.log(f"ℹ️ [{numero_pedido}] Endpoint novo falhou. Tentando método legado...")
+                endpoint_legado = f"pedidos/vendas/{id_p}"
+                payload = {"situacao": {"id": id_s}} # Payload mínimo
+                resp = self.request('PUT', endpoint_legado, data=payload)
+                
+                if resp and resp.status_code in [200, 204]:
+                    self.log(f"✅ [{numero_pedido}] Situação alterada (Legado).")
+                    return True
+            
+            # Log de erro final
+            msg_erro = resp.text if resp else "Sem resposta"
+            self.log(f"❌ [{numero_pedido}] Falha ao mudar status: {msg_erro[:100]}")
+            return False
+
+    def aplicar_desconto(self, id_p, pedido_obj, perc_config, numero_pedido):
+        # Para desconto precisamos enviar os ITENS (PUT Completo)
+        endpoint = f"pedidos/vendas/{id_p}"
+        payload = self.limpar_payload(pedido_obj)
+
+        total_produtos = float(payload.get('totalProdutos', 0))
+        if total_produtos == 0: return
+
+        try:
+            desc_raw = payload.get('desconto', {}).get('valor', 0)
+            desconto_plataforma = float(desc_raw)
+        except: desconto_plataforma = 0.0
+
+        porcentagem_existente = (desconto_plataforma / total_produtos) * 100
+        if porcentagem_existente >= perc_config:
+            self.log(f"ℹ️ [{numero_pedido}] Desconto existente ({porcentagem_existente:.1f}%) ok.")
+            return
+        
+        itens = payload.get('itens', [])
+        if not itens: return
+
+        itens_alterados = []
+        for item in itens:
+            item['desconto'] = round(perc_config, 2)
+            itens_alterados.append(item)
+        
+        payload['itens'] = itens_alterados
+        
+        self.log(f"💲 [{numero_pedido}] Aplicando {perc_config}% nos itens...")
+
+        resp = self.request('PUT', endpoint, data=payload)
+        
+        if resp and resp.status_code in [200, 204]:
+            self.log(f"✅ [{numero_pedido}] Desconto aplicado.")
+        else:
+            if resp: 
+                try:
+                    data = resp.json()
+                    if 'data' in data and 'id' in data['data']:
+                        self.log(f"✅ [{numero_pedido}] Desconto aplicado (com aviso).")
+                        return
+                except: pass
+                self.log(f"❌ [{numero_pedido}] Erro Desconto: {resp.status_code}")
+
+    def gerar_nfe(self, id_p, numero_pedido):
+        r = self.request('POST', f"pedidos/vendas/{id_p}/gerar-nfe")
+        if r and r.status_code in [200, 201]: 
+            self.log(f"📄 [{numero_pedido}] NF-e Gerada.")
+        else: 
+            self.log(f"❌ [{numero_pedido}] Erro NF-e.")
+
+    def log_sem_rastreio(self, pedido, loja_nome):
+        num = pedido['numero']
+        self.log(f"⚠️ [{num}] S/ Rastreio ({loja_nome}). Pulando...")
+        with self.lock:
+            try:
+                sku_list = [item.get('codigo', '?') for item in pedido.get('itens', [])]
+                novo_dado = {
+                    'Pedido': [num], 'Loja': [loja_nome],
+                    'SKUs': [", ".join(sku_list)], 'Data': [datetime.now().strftime("%Y-%m-%d %H:%M")]
+                }
+                df_novo = pd.DataFrame(novo_dado)
+                if os.path.exists(self.log_file):
+                    try:
+                        df_existente = pd.read_excel(self.log_file)
+                        if not df_existente.empty and num in df_existente['Pedido'].values: return 
+                        df_final = pd.concat([df_existente, df_novo], ignore_index=True)
+                    except: df_final = df_novo
+                else:
+                    df_final = df_novo
+                
+                df_final.to_excel(self.log_file, index=False)
+            except: pass
+
+    # === PROCESSAMENTO INDIVIDUAL (Executado por 5 threads) ===
+    def processar_pedido_individual(self, p_resumo):
+        if not self.executando: return
+
+        try:
+            id_pedido = p_resumo['id']
+            numero = p_resumo['numero']
+            
+            r_det = self.request('GET', f"pedidos/vendas/{id_pedido}")
+            if not r_det or r_det.status_code != 200: return
+            
+            pedido = r_det.json().get('data')
+            if not pedido: return
+            
+            loja_id = str(pedido.get('loja', {}).get('id', '0'))
+            nome_loja = self.mapa_lojas.get(loja_id, 'Desconhecido')
+            
+            self.log(f"📦 [{numero}] {nome_loja}")
+
+            # 1. FULL
+            if nome_loja == 'Full':
+                self.mudar_situacao(id_pedido, pedido, self.ids['expedido'], numero)
+                return
+
+            # 2. Direto
+            if nome_loja in ['Magalu', 'Amazon']:
+                self.gerar_nfe(id_pedido, numero)
+                return
+
+            # 3. Logística
+            dado_logistico = self.extrair_rastreio_ou_servico(pedido)
+            validado = (nome_loja == 'Shein') or (dado_logistico is not None)
+
+            if not validado:
+                self.log_sem_rastreio(pedido, nome_loja)
+                return
+
+            if nome_loja == 'Desconhecido': 
+                self.log(f"⚠️ [{numero}] Loja desconhecida.")
+                return
+
+            # 4. Faturamento
+            if self.mudar_situacao(id_pedido, pedido, self.ids['faturado_1'], numero):
+                time.sleep(0.2)
+
+                percentual = self.config['descontos_por_canal'].get(nome_loja, 0)
+                if nome_loja == 'Mercado Livre':
+                    try:
+                        if float(pedido.get('desconto', {}).get('valor', 0)) > 0: percentual = 0
+                    except: pass
+
+                if percentual > 0:
+                    self.aplicar_desconto(id_pedido, pedido, percentual, numero)
+
+                pedido['situacao'] = {"id": self.ids['desconto_dado']}
+                self.mudar_situacao(id_pedido, pedido, self.ids['desconto_dado'], numero)
+                self.gerar_nfe(id_pedido, numero)
+        
+        except Exception as e:
+            self.log(f"❌ [{p_resumo.get('numero')}] Erro: {e}")
+
+    def run(self):
+        if not self.verificar_licenca():
+            self.update_status(False)
+            return
+
+        self.executando = True
+        self.update_status(True)
+        pagina = 1
+        
+        self.log("=== AUTOMAÇÃO INICIADA ===")
+        
+        # Limite seguro de 5 processos
+        MAX_WORKERS = 5 
+
+        while self.executando:
+            self.log(f"\n🔎 Lendo página {pagina}...")
+            endpoint = f"pedidos/vendas?idSituacao={self.ids['em_aberto']}&limite=100&pagina={pagina}"
+            resp = self.request('GET', endpoint)
+            
+            if not resp or resp.status_code != 200:
+                self.log("Fim da lista ou erro na busca. Aguardando 30s...")
+                for _ in range(30):
+                    if not self.executando: break
+                    time.sleep(1)
+                pagina = 1
+                continue
+                
+            data = resp.json()
+            pedidos_lista = data.get('data', [])
+            
+            if not pedidos_lista:
+                self.log("Sem pedidos. Aguardando 60s...")
+                for _ in range(60):
+                    if not self.executando: break
+                    time.sleep(1)
+                pagina = 1
+                continue
+
+            self.log(f"⚡ Processando {len(pedidos_lista)} pedidos...")
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+                futures = []
+                for p in pedidos_lista:
+                    if not self.executando: break
+                    futures.append(executor.submit(self.processar_pedido_individual, p))
+                    time.sleep(0.3)
+                
+                concurrent.futures.wait(futures)
+
+            pagina = 1
+
+        self.log("=== AUTOMAÇÃO PARADA ===")
+        self.update_status(False)
+
+class Application(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Robô Faturamento Bling")
+        self.geometry("600x700")
+        self.configure(bg="#e8e8e8")
+        
+        try:
+            with open('config.json', 'r', encoding='utf-8') as f:
+                self.data = json.load(f)
+        except:
+            messagebox.showerror("Erro Crítico", "Arquivo config.json não encontrado!")
+            self.destroy()
+            return
+
+        self.create_widgets()
+        self.worker = None
+
+    def create_widgets(self):
+        header = tk.Frame(self, bg="#333", height=60)
+        header.pack(fill="x")
+        lbl_title = tk.Label(header, text="ROBÔ DE FATURAMENTO", font=("Segoe UI", 16, "bold"), bg="#333", fg="white")
+        lbl_title.pack(pady=15)
+
+        frame_perc = tk.LabelFrame(self, text="Configuração de Descontos (%)", font=("Segoe UI", 10, "bold"), padx=15, pady=15, bg="#e8e8e8")
+        frame_perc.pack(padx=20, pady=20, fill="x")
+
+        self.entries = {}
+        canais = list(self.data.get('descontos_por_canal', {}).keys())
+        if not canais: canais = ["Shopee", "Mercado Livre", "Magalu", "Amazon", "Shein"]
+        
+        row = 0; col = 0
+        for canal in canais:
+            tk.Label(frame_perc, text=f"{canal}:", bg="#e8e8e8").grid(row=row, column=col*2, sticky="e", padx=5, pady=5)
+            ent = tk.Entry(frame_perc, width=8)
+            ent.insert(0, str(self.data['descontos_por_canal'].get(canal, 0)))
+            ent.grid(row=row, column=col*2+1, padx=5, pady=5)
+            self.entries[canal] = ent
+            row += 1
+            if row > 4: row = 0; col += 1
+
+        btn_save = tk.Button(frame_perc, text="Salvar Config", command=self.save_percentages, bg="#2196F3", fg="white")
+        btn_save.grid(row=99, column=0, columnspan=4, pady=10)
+
+        frame_ctrl = tk.Frame(self, bg="#e8e8e8")
+        frame_ctrl.pack(pady=5)
+
+        self.btn_iniciar = tk.Button(frame_ctrl, text="▶ INICIAR", font=("Segoe UI", 12, "bold"), bg="#4CAF50", fg="white", command=self.start_automation, width=15, height=2)
+        self.btn_iniciar.pack(side="left", padx=10)
+
+        self.btn_parar = tk.Button(frame_ctrl, text="⏹ PARAR", font=("Segoe UI", 12, "bold"), bg="#F44336", fg="white", command=self.stop_automation, state="disabled", width=15, height=2)
+        self.btn_parar.pack(side="left", padx=10)
+
+        self.txt_log = scrolledtext.ScrolledText(self, height=15, font=("Consolas", 9), bg="white", fg="#333")
+        self.txt_log.pack(padx=20, pady=5, fill="both", expand=True)
+        
+        tk.Label(self, text="Sistema protegido por licença online.", bg="#e8e8e8", fg="#888", font=("Arial", 8)).pack(pady=5)
+
+    def save_percentages(self):
+        try:
+            for canal, entry in self.entries.items():
+                val = float(entry.get().replace(",", "."))
+                self.data['descontos_por_canal'][canal] = val
+            with open('config.json', 'w', encoding='utf-8') as f: json.dump(self.data, f, indent=4)
+            messagebox.showinfo("Sucesso", "Configurações salvas!")
+        except: messagebox.showerror("Erro", "Números inválidos.")
+
+    def log(self, msg):
+        self.txt_log.insert(tk.END, f"[{datetime.now().strftime('%H:%M:%S')}] {msg}\n")
+        self.txt_log.see(tk.END)
+
+    def update_buttons(self, is_running):
+        if is_running:
+            self.btn_iniciar.config(state="disabled", bg="#888")
+            self.btn_parar.config(state="normal", bg="#F44336")
+        else:
+            self.btn_iniciar.config(state="normal", bg="#4CAF50")
+            self.btn_parar.config(state="disabled", bg="#888")
+
+    def start_automation(self):
+        if self.worker and self.worker.executando: return
+        self.txt_log.delete(1.0, tk.END)
+        self.worker = BlingAutomationWorker(self.log, self.update_buttons)
+        t = threading.Thread(target=self.worker.run)
+        t.daemon = True
+        t.start()
+
+    def stop_automation(self):
+        if self.worker:
+            self.log("Parando... Aguarde.")
+            self.worker.executando = False
+
+if __name__ == "__main__":
+    app = Application()
+    app.mainloop()

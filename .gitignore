@@ -1,0 +1,24 @@
+# Python environments
+.venv
+venv/
+env/
+
+# Cache
+__pycache__/
+*.py[cod]
+
+# PyInstaller
+build/
+dist/
+*.spec
+*.exe
+
+# Secrets and Data
+tokens.json
+config.json
+*.xlsx
+*.csv
+
+# OS files
+.DS_Store
+Thumbs.db
