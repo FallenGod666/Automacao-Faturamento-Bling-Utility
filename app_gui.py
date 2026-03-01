@@ -245,6 +245,40 @@ class BlingAutomationWorker:
         else: 
             self.log(f"❌ [{numero_pedido}] Erro NF-e.")
 
+    def log_taxas(self, pedido):
+        taxas = pedido.get('taxas')
+        if not taxas: return
+        
+        num = pedido.get('numero')
+        comissao = taxas.get('taxaComissao', 0)
+        frete = taxas.get('custoFrete', 0)
+        base = taxas.get('valorBase', 0)
+        
+        with self.lock:
+            try:
+                novo_dado = {
+                    'data': [datetime.now().strftime("%Y-%m-%d %H:%M")],
+                    'numero do pedido': [num],
+                    'comissao': [comissao],
+                    'custo frete': [frete],
+                    'valor base': [base]
+                }
+                df_novo = pd.DataFrame(novo_dado)
+                taxas_file = "Taxas.xlsx"
+                
+                if os.path.exists(taxas_file):
+                    try:
+                        df_existente = pd.read_excel(taxas_file)
+                        if not df_existente.empty and num in df_existente['numero do pedido'].values: return
+                        df_final = pd.concat([df_existente, df_novo], ignore_index=True)
+                    except: df_final = df_novo
+                else:
+                    df_final = df_novo
+                
+                df_final.to_excel(taxas_file, index=False)
+            except Exception as e:
+                self.log(f"❌ [{num}] Erro ao salvar taxas: {e}")
+
     def log_sem_rastreio(self, pedido, loja_nome):
         num = pedido['numero']
         self.log(f"⚠️ [{num}] S/ Rastreio ({loja_nome}). Pulando...")
@@ -289,12 +323,14 @@ class BlingAutomationWorker:
 
             # 1. FULL
             if nome_loja == 'Full':
-                self.mudar_situacao(id_pedido, pedido, self.ids['expedido'], numero)
+                if self.mudar_situacao(id_pedido, pedido, self.ids['expedido'], numero):
+                    self.log_taxas(pedido)
                 return
 
             # 2. Direto
             if nome_loja in ['Magalu', 'Amazon']:
                 self.gerar_nfe(id_pedido, numero)
+                self.log_taxas(pedido)
                 return
 
             # 3. Logística
@@ -311,6 +347,7 @@ class BlingAutomationWorker:
 
             # 4. Faturamento
             if self.mudar_situacao(id_pedido, pedido, self.ids['faturado_1'], numero):
+                self.log_taxas(pedido)
                 time.sleep(0.2)
 
                 percentual = self.config['descontos_por_canal'].get(nome_loja, 0)

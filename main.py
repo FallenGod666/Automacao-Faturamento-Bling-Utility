@@ -92,6 +92,39 @@ class BlingAutomationV3:
             print(f"   [ERRO DE CONEXÃO]: {e}")
             return None
 
+    def log_taxas(self, pedido):
+        taxas = pedido.get('taxas')
+        if not taxas: return
+        
+        num = pedido.get('numero')
+        comissao = taxas.get('taxaComissao', 0)
+        frete = taxas.get('custoFrete', 0)
+        base = taxas.get('valorBase', 0)
+        
+        try:
+            novo_dado = {
+                'data': [datetime.now().strftime("%Y-%m-%d %H:%M")],
+                'numero do pedido': [num],
+                'comissao': [comissao],
+                'custo frete': [frete],
+                'valor base': [base]
+            }
+            df_novo = pd.DataFrame(novo_dado)
+            taxas_file = "Taxas.xlsx"
+            
+            if os.path.exists(taxas_file):
+                try:
+                    df_existente = pd.read_excel(taxas_file)
+                    if not df_existente.empty and num in df_existente['numero do pedido'].values: return
+                    df_final = pd.concat([df_existente, df_novo], ignore_index=True)
+                except: df_final = df_novo
+            else:
+                df_final = df_novo
+            
+            df_final.to_excel(taxas_file, index=False)
+        except Exception as e:
+            print(f"   [ERRO] Falha ao salvar taxas do pedido {num}: {e}")
+
     def log_sem_rastreio(self, pedido, loja_nome):
         print(f"   -> S/ Rastreio ({loja_nome}). Logando...")
         sku_list = [item.get('codigo', '?') for item in pedido.get('itens', [])]
@@ -311,12 +344,14 @@ class BlingAutomationV3:
                 if nome_loja == 'Full':
                     print(f"   [FULL] Movendo para Expedido.")
                     self.mudar_situacao(id_pedido, pedido, self.ids['expedido'])
+                    self.log_taxas(pedido)
                     continue 
 
                 # REGRA 2: DIRETO
                 if nome_loja in ['Magalu', 'Amazon']:
                     print(f"   [DIRETO] {nome_loja}: Gerando NF-e.")
                     self.gerar_nfe(id_pedido)
+                    self.log_taxas(pedido)
                     continue
 
                 # REGRA 3: VALIDAÇÃO LOGÍSTICA
@@ -342,6 +377,7 @@ class BlingAutomationV3:
 
                 # 1. Muda Status
                 self.mudar_situacao(id_pedido, pedido, self.ids['faturado_1'])
+                self.log_taxas(pedido)
                 time.sleep(1) 
 
                 percentual = self.config['descontos_por_canal'].get(nome_loja, 0)
