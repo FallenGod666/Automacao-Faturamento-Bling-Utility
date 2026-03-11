@@ -439,7 +439,7 @@ class BlingAutomationWorker:
 class Application(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Robô Faturamento Bling")
+        self.title("OmniBling")
         self.geometry("600x700")
         self.configure(bg="#e8e8e8")
         
@@ -521,7 +521,7 @@ class Application(tk.Tk):
     def create_widgets(self):
         header = tk.Frame(self, bg="#333", height=60)
         header.pack(fill="x")
-        lbl_title = tk.Label(header, text="ROBÔ DE FATURAMENTO", font=("Segoe UI", 16, "bold"), bg="#333", fg="white")
+        lbl_title = tk.Label(header, text="OMNIBLING", font=("Segoe UI", 16, "bold"), bg="#333", fg="white")
         lbl_title.pack(pady=15)
 
         frame_perc = tk.LabelFrame(self, text="Configurações (Desconto % | Corte H.)", font=("Segoe UI", 10, "bold"), padx=15, pady=15, bg="#e8e8e8")

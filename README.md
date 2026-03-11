@@ -1,4 +1,4 @@
-# Robô Faturamento Bling
+# OmniBling
 
 Este projeto consiste em uma automação desenvolvida em Python para o processamento de pedidos em aberto no sistema ERP Bling (API v3). O sistema visa agilizar o faturamento, atualização de status e o faturamento fiscal (emissão de NF-e) de forma inteligente de acordo com as particularidades de cada canal de venda.
 
