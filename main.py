@@ -5,12 +5,77 @@ import os
 import base64
 import time
 from datetime import datetime
+import threading
 
 class BlingAutomationV3:
     def __init__(self):
         self.load_config()
         self.base_url = "https://www.bling.com.br/Api/v3"
         self.log_file = "pedidos_sem_rastreio.xlsx"
+
+        self.ultimo_despacho_dia = None
+        self.executando = True
+
+        # Inicia a thread em background para verificação de horário (18h)
+        t_horario = threading.Thread(target=self.loop_verificacao_horario)
+        t_horario.daemon = True
+        t_horario.start()
+
+    def loop_verificacao_horario(self):
+        while self.executando:
+            agora = datetime.now()
+            # Verifica se é 18 horas e se já não rodou hoje
+            if agora.hour == 18 and self.ultimo_despacho_dia != agora.date():
+                self.ultimo_despacho_dia = agora.date()
+                print("\n[ROBÔ] ⏰ 18:00 detectado! Iniciando rotina de Despacho Automático...")
+                
+                # Executa o despacho em background para não travar
+                t_despacho = threading.Thread(target=self.executar_despacho_18h)
+                t_despacho.daemon = True
+                t_despacho.start()
+            
+            # Checa a cada 30 segundos
+            time.sleep(30)
+
+    def executar_despacho_18h(self):
+        id_expedido = self.ids.get('expedido')
+        id_despachado = self.ids.get('atendido') # ID 9 configurado no JSON
+        
+        if not id_expedido or not id_despachado:
+            print("[ROBÔ] ❌ Falha no despacho 18h: IDs de situação não configurados (expedido/atendido).")
+            return
+            
+        pagina = 1
+        total_despachados = 0
+        print(f"[ROBÔ] 🔎 Buscando pedidos com status Expedido (ID: {id_expedido})...")
+        
+        while True:
+            endpoint = f"pedidos/vendas?idSituacao={id_expedido}&limite=100&pagina={pagina}"
+            resp = self.request('GET', endpoint)
+            
+            if not resp or resp.status_code != 200:
+                break
+                
+            data = resp.json()
+            pedidos_lista = data.get('data', [])
+            
+            if not pedidos_lista:
+                break
+                
+            for p in pedidos_lista:
+                id_pedido = p['id']
+                numero = p['numero']
+                
+                self.mudar_situacao(id_pedido, p, id_despachado)
+                print(f"   [{numero}] Mapeado para Despachado (Auto 18h).")
+                total_despachados += 1
+                time.sleep(0.3)
+                
+            pagina += 1
+            if len(pedidos_lista) < 100:
+                break
+                
+        print(f"[ROBÔ] ✅ Rotina 18:00 concluída! {total_despachados} pedidos movidos para Despachado.")
 
     def load_config(self):
         with open('config.json', 'r', encoding='utf-8') as f:

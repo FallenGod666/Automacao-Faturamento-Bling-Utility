@@ -447,6 +447,70 @@ class Application(tk.Tk):
         self.create_widgets()
         self.worker = None
 
+        # Flag para garantir que roda apenas uma vez por dia as 18h
+        self.ultimo_despacho_dia = None
+        
+        # Inicia a thread em background para verificação de horário
+        t_horario = threading.Thread(target=self.loop_verificacao_horario)
+        t_horario.daemon = True
+        t_horario.start()
+
+    def loop_verificacao_horario(self):
+        while True:
+            agora = datetime.now()
+            # Verifica se é 18 horas e se já não rodou hoje
+            if agora.hour == 18 and self.ultimo_despacho_dia != agora.date():
+                self.ultimo_despacho_dia = agora.date()
+                self.log("⏰ 18:00 detectado! Iniciando rotina de Despacho Automático...")
+                # Cria uma thread secundária para não travar o loop de verificação
+                t_despacho = threading.Thread(target=self.executar_despacho_18h)
+                t_despacho.daemon = True
+                t_despacho.start()
+            
+            # Checa a cada 30 segundos
+            time.sleep(30)
+
+    def executar_despacho_18h(self):
+        worker_temp = BlingAutomationWorker(self.log, lambda x: None)
+        id_expedido = worker_temp.ids.get('expedido')
+        id_despachado = worker_temp.ids.get('atendido') # 'atendido' no arquivo equivale ao despacho final
+        
+        if not id_expedido or not id_despachado:
+            self.log("❌ Falha no despacho automático: IDs de situação não configurados (expedido/atendido).")
+            return
+            
+        pagina = 1
+        total_despachados = 0
+        self.log(f"🔎 Buscando pedidos com status Expedido (ID: {id_expedido})...")
+        
+        while True:
+            endpoint = f"pedidos/vendas?idSituacao={id_expedido}&limite=100&pagina={pagina}"
+            resp = worker_temp.request('GET', endpoint)
+            
+            if not resp or resp.status_code != 200:
+                break
+                
+            data = resp.json()
+            pedidos_lista = data.get('data', [])
+            
+            if not pedidos_lista:
+                break
+                
+            for p in pedidos_lista:
+                id_pedido = p['id']
+                numero = p['numero']
+                
+                # Mudar para "Despachado" (atendido)
+                if worker_temp.mudar_situacao(id_pedido, p, id_despachado, f"{numero} (Auto 18h)"):
+                    total_despachados += 1
+                time.sleep(0.3)
+                
+            pagina += 1
+            if len(pedidos_lista) < 100:
+                break
+                
+        self.log(f"✅ Rotina 18:00 concluída! {total_despachados} pedidos movidos para Despachado.")
+
     def create_widgets(self):
         header = tk.Frame(self, bg="#333", height=60)
         header.pack(fill="x")

@@ -14,10 +14,7 @@ def raio_x_id():
     except Exception as e:
         print(f"Erro ao ler token: {e}")
         return
-
-    # 2. Pedir o ID Longo
-    print("\nATENÇÃO: Não digite o número do pedido (ex: 387194).")
-    print("Digite o ID interno do sistema (ex: 24999486491).")
+    
     id_pedido = input("Digite o ID do Pedido: ").strip()
 
     # 3. Endpoint Direto (Pega o objeto completo)
