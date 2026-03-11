@@ -5,7 +5,7 @@ import json
 import threading
 import time
 import base64
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import pandas as pd
 import concurrent.futures
@@ -16,10 +16,12 @@ import concurrent.futures
 URL_LICENCA = "https://gist.githubusercontent.com/FallenGod666/4dac32a4fa7155f91719777bef812de7/raw/f74eed1779554a0648abea45f631d7ba195a99da/gistfile1.txt"
 
 class BlingAutomationWorker:
-    def __init__(self, log_callback, update_status_callback):
-        self.log_callback = log_callback
+    def __init__(self, log_callback, update_status_callback, config_data):
+        self.log = log_callback
         self.update_status = update_status_callback
         self.executando = False
+        self.sefaz_offline_until = None
+        self.config = config_data # Fixed missing config attribute
         self.base_url = "https://www.bling.com.br/Api/v3"
         self.log_file = "pedidos_sem_rastreio.xlsx"
         
@@ -243,7 +245,12 @@ class BlingAutomationWorker:
         if r and r.status_code in [200, 201]: 
             self.log(f"📄 [{numero_pedido}] NF-e Gerada.")
         else: 
-            self.log(f"❌ [{numero_pedido}] Erro NF-e.")
+            # Verifica erros de indisponibilidade do SEFAZ (503, 504) ou mensagens
+            if r and (r.status_code in [503, 504] or "sefaz" in r.text.lower() or "timeout" in r.text.lower()):
+                self.log(f"🚨 [{numero_pedido}] SEFAZ FORA DO AR OU INSTÁVEL (Cód: {r.status_code}). Pausando o sistema por 30 minutos.")
+                self.sefaz_offline_until = datetime.now() + timedelta(minutes=30)
+            else:
+                self.log(f"❌ [{numero_pedido}] Erro NF-e: {r.text[:50] if r else 'Sem resposta'}")
 
     def log_taxas(self, pedido):
         taxas = pedido.get('taxas')
@@ -305,6 +312,7 @@ class BlingAutomationWorker:
     # === PROCESSAMENTO INDIVIDUAL (Executado por 5 threads) ===
     def processar_pedido_individual(self, p_resumo):
         if not self.executando: return
+        if self.sefaz_offline_until and datetime.now() < self.sefaz_offline_until: return "SEFAZ_OFFLINE"
 
         try:
             id_pedido = p_resumo['id']
@@ -397,6 +405,16 @@ class BlingAutomationWorker:
         MAX_WORKERS = 5 
 
         while self.executando:
+            if self.sefaz_offline_until:
+                tempo_restante = (self.sefaz_offline_until - datetime.now()).total_seconds()
+                if tempo_restante > 0:
+                    self.log(f"⏸️ Sistema em Pausa (SEFAZ Offline). Retornando em {int(tempo_restante // 60)} min...")
+                    time.sleep(60)
+                    continue
+                else:
+                    self.log("▶️ Retomando operação após pausa do SEFAZ.")
+                    self.sefaz_offline_until = None
+
             self.log(f"\n🔎 Lendo página {pagina}...")
             endpoint = f"pedidos/vendas?idSituacao={self.ids['em_aberto']}&limite=100&pagina={pagina}"
             resp = self.request('GET', endpoint)
@@ -404,7 +422,7 @@ class BlingAutomationWorker:
             if not resp or resp.status_code != 200:
                 self.log("Fim da lista ou erro na busca. Aguardando 30s...")
                 for _ in range(30):
-                    if not self.executando: break
+                    if not self.executando or self.sefaz_offline_until: break
                     time.sleep(1)
                 pagina = 1
                 continue
@@ -415,21 +433,31 @@ class BlingAutomationWorker:
             if not pedidos_lista:
                 self.log("Sem pedidos. Aguardando 60s...")
                 for _ in range(60):
-                    if not self.executando: break
+                    if not self.executando or self.sefaz_offline_until: break
                     time.sleep(1)
                 pagina = 1
                 continue
 
             self.log(f"⚡ Processando {len(pedidos_lista)} pedidos...")
 
+            sefaz_caiu_agora = False
             with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
                 futures = []
                 for p in pedidos_lista:
                     if not self.executando: break
+                    if self.sefaz_offline_until:
+                        sefaz_caiu_agora = True
+                        break
                     futures.append(executor.submit(self.processar_pedido_individual, p))
                     time.sleep(0.3)
                 
-                concurrent.futures.wait(futures)
+                for f in concurrent.futures.as_completed(futures):
+                    if f.result() == "SEFAZ_OFFLINE":
+                        sefaz_caiu_agora = True
+            
+            if sefaz_caiu_agora:
+                pagina = 1
+                continue
 
             pagina = 1
 
@@ -478,7 +506,7 @@ class Application(tk.Tk):
             time.sleep(1200)
 
     def executar_despacho_18h(self):
-        worker_temp = BlingAutomationWorker(self.log, lambda x: None)
+        worker_temp = BlingAutomationWorker(self.log, lambda x: None, self.data)
         id_verificado = worker_temp.ids.get('verificado')
         id_expedido = worker_temp.ids.get('expedido')
         
@@ -508,7 +536,7 @@ class Application(tk.Tk):
                 numero = p['numero']
                 
                 # Mudar para "Despachado" (atendido)
-                if worker_temp.mudar_situacao(id_pedido, p, id_despachado, f"{numero} (Auto 18h)"):
+                if worker_temp.mudar_situacao(id_pedido, p, id_expedido, f"{numero} (Auto 18h)"):
                     total_despachados += 1
                 time.sleep(0.3)
                 
@@ -602,7 +630,7 @@ class Application(tk.Tk):
     def start_automation(self):
         if self.worker and self.worker.executando: return
         self.txt_log.delete(1.0, tk.END)
-        self.worker = BlingAutomationWorker(self.log, self.update_buttons)
+        self.worker = BlingAutomationWorker(self.log, self.update_buttons, self.data)
         t = threading.Thread(target=self.worker.run)
         t.daemon = True
         t.start()
