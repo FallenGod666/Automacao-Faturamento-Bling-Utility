@@ -467,24 +467,24 @@ class Application(tk.Tk):
                 t_despacho.daemon = True
                 t_despacho.start()
             
-            # Checa a cada 30 segundos
-            time.sleep(30)
+            # Checa a cada 20 minutos (1200 segundos)
+            time.sleep(1200)
 
     def executar_despacho_18h(self):
         worker_temp = BlingAutomationWorker(self.log, lambda x: None)
+        id_verificado = worker_temp.ids.get('verificado')
         id_expedido = worker_temp.ids.get('expedido')
-        id_despachado = worker_temp.ids.get('atendido') # 'atendido' no arquivo equivale ao despacho final
         
-        if not id_expedido or not id_despachado:
-            self.log("❌ Falha no despacho automático: IDs de situação não configurados (expedido/atendido).")
+        if not id_verificado or not id_expedido:
+            self.log("❌ Falha no despacho automático: IDs de situação não configurados (verificado/expedido).")
             return
             
         pagina = 1
         total_despachados = 0
-        self.log(f"🔎 Buscando pedidos com status Expedido (ID: {id_expedido})...")
+        self.log(f"🔎 Buscando pedidos com status Verificado (ID: {id_verificado})...")
         
         while True:
-            endpoint = f"pedidos/vendas?idSituacao={id_expedido}&limite=100&pagina={pagina}"
+            endpoint = f"pedidos/vendas?idSituacao={id_verificado}&limite=100&pagina={pagina}"
             resp = worker_temp.request('GET', endpoint)
             
             if not resp or resp.status_code != 200:
