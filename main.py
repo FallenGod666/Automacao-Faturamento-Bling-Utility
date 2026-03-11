@@ -405,6 +405,13 @@ class BlingAutomationV3:
                 
                 print(f"Pedido {numero} | Loja: {nome_loja} (ID: {loja_id})")
 
+                # === HORÁRIO DE CORTE ===
+                hora_atual = datetime.now().hour
+                corte = int(self.config.get('horario_corte', {}).get(nome_loja, 0))
+                if 0 < corte <= hora_atual < 18:
+                    print(f"   [PAUSADO] O Canal {nome_loja} atingiu o horário de corte ({corte}h).")
+                    continue
+
                 # REGRA 1: FULL
                 if nome_loja == 'Full':
                     print(f"   [FULL] Movendo para Expedido.")

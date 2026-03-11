@@ -321,6 +321,13 @@ class BlingAutomationWorker:
             
             self.log(f"📦 [{numero}] {nome_loja}")
 
+            # === HORÁRIO DE CORTE ===
+            hora_atual = datetime.now().hour
+            corte = int(self.config.get('horario_corte', {}).get(nome_loja, 0))
+            if 0 < corte <= hora_atual < 18:
+                self.log(f"⏸️ [{numero}] Canal {nome_loja} pausado (Corte: {corte}h).")
+                return
+
             # 1. FULL
             if nome_loja == 'Full':
                 if self.mudar_situacao(id_pedido, pedido, self.ids['expedido'], numero):
@@ -517,20 +524,30 @@ class Application(tk.Tk):
         lbl_title = tk.Label(header, text="ROBÔ DE FATURAMENTO", font=("Segoe UI", 16, "bold"), bg="#333", fg="white")
         lbl_title.pack(pady=15)
 
-        frame_perc = tk.LabelFrame(self, text="Configuração de Descontos (%)", font=("Segoe UI", 10, "bold"), padx=15, pady=15, bg="#e8e8e8")
+        frame_perc = tk.LabelFrame(self, text="Configurações (Desconto % | Corte H.)", font=("Segoe UI", 10, "bold"), padx=15, pady=15, bg="#e8e8e8")
         frame_perc.pack(padx=20, pady=20, fill="x")
 
         self.entries = {}
+        self.entries_corte = {}
         canais = list(self.data.get('descontos_por_canal', {}).keys())
         if not canais: canais = ["Shopee", "Mercado Livre", "Magalu", "Amazon", "Shein"]
         
         row = 0; col = 0
         for canal in canais:
-            tk.Label(frame_perc, text=f"{canal}:", bg="#e8e8e8").grid(row=row, column=col*2, sticky="e", padx=5, pady=5)
-            ent = tk.Entry(frame_perc, width=8)
-            ent.insert(0, str(self.data['descontos_por_canal'].get(canal, 0)))
-            ent.grid(row=row, column=col*2+1, padx=5, pady=5)
-            self.entries[canal] = ent
+            tk.Label(frame_perc, text=f"{canal}:", bg="#e8e8e8").grid(row=row, column=col*4, sticky="e", padx=5, pady=5)
+            
+            ent_desc = tk.Entry(frame_perc, width=6)
+            ent_desc.insert(0, str(self.data['descontos_por_canal'].get(canal, 0)))
+            ent_desc.grid(row=row, column=col*4+1, padx=2, pady=5)
+            self.entries[canal] = ent_desc
+            
+            tk.Label(frame_perc, text="Corte:", bg="#e8e8e8").grid(row=row, column=col*4+2, sticky="e")
+            ent_corte = tk.Entry(frame_perc, width=4)
+            val_corte = self.data.get('horario_corte', {}).get(canal, 0)
+            ent_corte.insert(0, str(val_corte))
+            ent_corte.grid(row=row, column=col*4+3, padx=2, pady=5)
+            self.entries_corte[canal] = ent_corte
+            
             row += 1
             if row > 4: row = 0; col += 1
 
@@ -553,12 +570,22 @@ class Application(tk.Tk):
 
     def save_percentages(self):
         try:
-            for canal, entry in self.entries.items():
-                val = float(entry.get().replace(",", "."))
-                self.data['descontos_por_canal'][canal] = val
+            if 'horario_corte' not in self.data:
+                self.data['horario_corte'] = {}
+            for canal in self.entries.keys():
+                val_desc = float(self.entries[canal].get().replace(",", "."))
+                self.data['descontos_por_canal'][canal] = val_desc
+                
+                try:
+                    val_corte = int(self.entries_corte[canal].get())
+                    if val_corte > 18: val_corte = 18
+                    if val_corte < 0: val_corte = 0
+                except: val_corte = 0
+                self.data['horario_corte'][canal] = val_corte
+
             with open('config.json', 'w', encoding='utf-8') as f: json.dump(self.data, f, indent=4)
-            messagebox.showinfo("Sucesso", "Configurações salvas!")
-        except: messagebox.showerror("Erro", "Números inválidos.")
+            messagebox.showinfo("Sucesso", "Configurações salvas com sucesso!")
+        except: messagebox.showerror("Erro", "Valores digitados inválidos (Use apenas números).")
 
     def log(self, msg):
         self.txt_log.insert(tk.END, f"[{datetime.now().strftime('%H:%M:%S')}] {msg}\n")
