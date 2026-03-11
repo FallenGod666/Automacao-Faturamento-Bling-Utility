@@ -356,6 +356,15 @@ class BlingAutomationWorker:
                         if float(pedido.get('desconto', {}).get('valor', 0)) > 0: percentual = 0
                     except: pass
 
+                # VERIFICAÇÃO CNPJ: Não conceder desconto para Pessoa Jurídica
+                contato = pedido.get('contato', {})
+                tipo_pessoa = str(contato.get('tipoPessoa', '')).upper()
+                doc = str(contato.get('numeroDocumento', '')).replace('.', '').replace('-', '').replace('/', '').strip()
+                
+                if tipo_pessoa == 'J' or len(doc) > 11:
+                    self.log(f"🏢 [{numero}] CNPJ detectado (Documento: {doc}). Sem desconto.")
+                    percentual = 0
+
                 if percentual > 0:
                     self.aplicar_desconto(id_pedido, pedido, percentual, numero)
 

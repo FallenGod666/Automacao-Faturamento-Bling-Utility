@@ -388,6 +388,15 @@ class BlingAutomationV3:
                         print(f"   Desconto ML já existe ({desc_atual}). Mantendo.")
                         percentual = 0 
 
+                # VERIFICAÇÃO CNPJ: Não conceder desconto para Pessoa Jurídica
+                contato = pedido.get('contato', {})
+                tipo_pessoa = str(contato.get('tipoPessoa', '')).upper()
+                doc = str(contato.get('numeroDocumento', '')).replace('.', '').replace('-', '').replace('/', '').strip()
+                
+                if tipo_pessoa == 'J' or len(doc) > 11:
+                    print(f"   [CNPJ] Cliente PJ detectado (Documento: {doc}). Pulando desconto.")
+                    percentual = 0
+
                 if percentual > 0:
                     self.aplicar_desconto(id_pedido, pedido, percentual)
                 
