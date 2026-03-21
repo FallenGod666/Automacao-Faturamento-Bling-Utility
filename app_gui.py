@@ -9,6 +9,16 @@ from datetime import datetime, timedelta
 import os
 import pandas as pd
 import concurrent.futures
+import sys
+
+def resource_path(relative_path):
+    """ Get absolute path to resource, works for dev and for PyInstaller """
+    try:
+        # PyInstaller creates a temp folder and stores path in _MEIPASS
+        base_path = sys._MEIPASS
+    except Exception:
+        base_path = os.path.abspath(".")
+    return os.path.join(base_path, relative_path)
 
 # ============================================================================
 # TRAVA DE SEGURANÇA
@@ -470,6 +480,12 @@ class Application(tk.Tk):
         self.title("OmniBling")
         self.geometry("600x700")
         self.configure(bg="#e8e8e8")
+        
+        try:
+            self.iconbitmap(resource_path("omnibling_icon.ico"))
+        except:
+            pass
+
         
         try:
             with open('config.json', 'r', encoding='utf-8') as f:
