@@ -502,8 +502,8 @@ class Application(tk.Tk):
                 t_despacho.daemon = True
                 t_despacho.start()
             
-            # Checa a cada 20 minutos (1200 segundos)
-            time.sleep(1200)
+            # Checa a cada 10 minutos (600 segundos)
+            time.sleep(600)
 
     def executar_despacho_18h(self):
         worker_temp = BlingAutomationWorker(self.log, lambda x: None, self.data)
@@ -531,6 +531,7 @@ class Application(tk.Tk):
             if not pedidos_lista:
                 break
                 
+            p_processados_nesta_pagina = 0
             for p in pedidos_lista:
                 id_pedido = p['id']
                 numero = p['numero']
@@ -538,9 +539,13 @@ class Application(tk.Tk):
                 # Mudar para "Despachado" (atendido)
                 if worker_temp.mudar_situacao(id_pedido, p, id_expedido, f"{numero} (Auto 18h)"):
                     total_despachados += 1
+                    p_processados_nesta_pagina += 1
                 time.sleep(0.3)
                 
-            pagina += 1
+            # Se não moveu ninguém, incrementa página para evitar loop infinito
+            if p_processados_nesta_pagina == 0:
+                pagina += 1
+                
             if len(pedidos_lista) < 100:
                 break
                 

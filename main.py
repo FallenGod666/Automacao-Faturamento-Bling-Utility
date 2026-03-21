@@ -34,8 +34,8 @@ class BlingAutomationV3:
                 t_despacho.daemon = True
                 t_despacho.start()
             
-            # Checa a cada 20 minutos (1200 segundos)
-            time.sleep(1200)
+            # Checa a cada 10 minutos (600 segundos)
+            time.sleep(600)
 
     def executar_despacho_18h(self):
         id_verificado = self.ids.get('verificado')
@@ -62,16 +62,21 @@ class BlingAutomationV3:
             if not pedidos_lista:
                 break
                 
+            p_processados_nesta_pagina = 0
             for p in pedidos_lista:
                 id_pedido = p['id']
                 numero = p['numero']
                 
-                self.mudar_situacao(id_pedido, p, id_despachado)
-                print(f"   [{numero}] Mapeado para Despachado (Auto 18h).")
-                total_despachados += 1
+                if self.mudar_situacao(id_pedido, p, id_expedido):
+                    print(f"   [{numero}] Mapeado para Despachado (Auto 18h).")
+                    total_despachados += 1
+                    p_processados_nesta_pagina += 1
                 time.sleep(0.3)
                 
-            pagina += 1
+            # Se não moveu ninguém, incrementa página para evitar loop infinito
+            if p_processados_nesta_pagina == 0:
+                pagina += 1
+                
             if len(pedidos_lista) < 100:
                 break
                 
