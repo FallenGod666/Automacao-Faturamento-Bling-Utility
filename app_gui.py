@@ -10,6 +10,7 @@ import os
 import pandas as pd
 import concurrent.futures
 import sys
+import updater
 
 def resource_path(relative_path):
     """ Get absolute path to resource, works for dev and for PyInstaller """
@@ -505,6 +506,52 @@ class Application(tk.Tk):
         t_horario = threading.Thread(target=self.loop_verificacao_horario)
         t_horario.daemon = True
         t_horario.start()
+
+        # Inicia a checagem de atualizações
+        t_update = threading.Thread(target=self.check_update_bg)
+        t_update.daemon = True
+        t_update.start()
+
+    def check_update_bg(self):
+        has_update, new_version, download_url = updater.check_for_updates()
+        if has_update:
+            self.after(3000, self.prompt_update, new_version, download_url)
+
+    def prompt_update(self, new_version, download_url):
+        ans = messagebox.askyesno("Atualização Disponível", f"Uma nova versão ({new_version}) está disponível no GitHub.\n\nDeseja baixar e atualizar agora?")
+        if ans:
+            self.download_window = tk.Toplevel(self)
+            self.download_window.title("Baixando Atualização")
+            self.download_window.geometry("350x120")
+            self.download_window.attributes('-topmost', True)
+            self.download_window.protocol("WM_DELETE_WINDOW", lambda: None) # Desativa o 'X'
+
+            tk.Label(self.download_window, text="Atualizando... O sistema será reiniciado em breve.", font=("Segoe UI", 9)).pack(pady=10)
+            self.progress = ttk.Progressbar(self.download_window, orient="horizontal", length=300, mode="determinate")
+            self.progress.pack(pady=10)
+            
+            t_dl = threading.Thread(target=self.download_bg, args=(download_url,))
+            t_dl.daemon = True
+            t_dl.start()
+
+    def download_bg(self, url):
+        def progress_callback(percent):
+            self.after(0, self.update_progress, percent)
+            
+        success = updater.download_and_install_update(url, progress_callback)
+        if success:
+            self.after(1000, self.quit_and_restart)
+        else:
+            self.after(0, messagebox.showerror, "Erro", "A atualização falhou (Ambiente de Dev ou Erro na Rede). Tente novamente mais tarde.")
+            self.after(0, self.download_window.destroy)
+
+    def update_progress(self, percent):
+        if hasattr(self, 'progress') and self.progress.winfo_exists():
+            self.progress["value"] = percent
+
+    def quit_and_restart(self):
+        self.destroy()
+        sys.exit(0)
 
     def loop_verificacao_horario(self):
         while True:
