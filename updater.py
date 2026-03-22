@@ -49,7 +49,7 @@ def check_for_updates():
                 if download_url:
                     return True, latest_version_tag, download_url
                 
-            return False, None, None
+            return False, latest_version_tag, None
     except Exception as e:
         print(f"Erro ao verificar atualizações: {e}")
         return False, None, None

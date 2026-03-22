@@ -1,0 +1,3 @@
+# Virtual Environment Rule
+Always execute Python scripts, `pip` installations, and `pyinstaller` commands using the local virtual environment located in `./.venv`. 
+Never use the global `python` or `pip`. Always use `.\.venv\Scripts\python.exe` or `.\.venv\Scripts\pip.exe` (on Windows) to ensure dependencies are isolated to this project.
