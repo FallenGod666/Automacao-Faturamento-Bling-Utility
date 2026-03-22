@@ -10,6 +10,7 @@ import os
 import pandas as pd
 import concurrent.futures
 import sys
+import shutil
 import updater
 
 def resource_path(relative_path):
@@ -20,6 +21,18 @@ def resource_path(relative_path):
     except Exception:
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
+
+def ensure_local_files():
+    """Garante que config.json e tokens.json existam na pasta do .exe, copiando os originais embutidos se necessário"""
+    for f_name in ['config.json', 'tokens.json']:
+        if not os.path.exists(f_name):
+            try:
+                bundled_file = resource_path(f_name)
+                # Só copia se o arquivo embutido existir e não for o próprio arquivo local (pra não binar no dev)
+                if os.path.exists(bundled_file) and bundled_file != os.path.abspath(f_name):
+                    shutil.copy2(bundled_file, f_name)
+            except Exception as e:
+                print(f"Erro ao extrair {f_name}: {e}")
 
 # ============================================================================
 # TRAVA DE SEGURANÇA
@@ -482,6 +495,9 @@ class Application(tk.Tk):
         self.geometry("600x700")
         self.configure(bg="#e8e8e8")
         
+        # Garante que os arquivos json padrão sejam criados na pasta se não existirem
+        ensure_local_files()
+
         try:
             self.iconbitmap(resource_path("icon.ico"))
         except:

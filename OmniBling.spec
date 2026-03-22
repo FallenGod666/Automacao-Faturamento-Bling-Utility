@@ -5,7 +5,7 @@ a = Analysis(
     ['app_gui.py'],
     pathex=[],
     binaries=[],
-    datas=[('icon.ico', '.')],
+    datas=[('icon.ico', '.'), ('config.json', '.'), ('tokens.json', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
