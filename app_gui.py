@@ -666,7 +666,7 @@ class Application(ctk.CTk):
     def build_ui(self):
         self.header_frame = ctk.CTkFrame(self, height=70, corner_radius=0, fg_color="#18232e")
         self.header_frame.pack(fill="x")
-        self.lbl_title = ctk.CTkLabel(self.header_frame, text="OMNIBLING V2", font=ctk.CTkFont(size=24, weight="bold"), text_color="white")
+        self.lbl_title = ctk.CTkLabel(self.header_frame, text="O M N I B L I N G", font=ctk.CTkFont(family="Segoe UI Black", size=28, weight="bold"), text_color="#00d2ff")
         self.lbl_title.pack(pady=20)
         
         self.main_container = ctk.CTkFrame(self, fg_color="transparent")
