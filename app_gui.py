@@ -482,7 +482,7 @@ class Application(tk.Tk):
         self.configure(bg="#e8e8e8")
         
         try:
-            self.iconbitmap(resource_path("omnibling_icon.ico"))
+            self.iconbitmap(resource_path("icon.ico"))
         except:
             pass
 
